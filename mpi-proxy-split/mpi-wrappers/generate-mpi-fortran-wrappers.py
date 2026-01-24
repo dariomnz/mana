@@ -150,8 +150,12 @@ def emit_wrapper(decl, ret_type, fnc, args, arg_vars):
     #   print(arg)
     #   sys.exit(0);
     if len(iden.strip()) > 0 and len(typ.strip()) > 0:
-      fargs += "%s%s %s, " % (typ, '' if '*' in typ else '*', iden)
-      cargs += "%s%s, " % ('' if '*' in typ else '*', iden)
+      if ('[][3]' in iden):
+        fargs += "%s%s %s, " % (typ, '', iden)
+        cargs += "%s%s, " % ('', iden[:-5])
+      else:
+        fargs += "%s%s %s, " % (typ, '' if '*' in typ else '*', iden)
+        cargs += "%s%s, " % ('' if '*' in typ else '*', iden)
   # add ierr as the last argument for Fortran
   fargs += "int *ierr"
   if cargs.endswith(", "):
@@ -176,6 +180,7 @@ def emit_wrapper(decl, ret_type, fnc, args, arg_vars):
         # This is a temporary fix for the Fortran-to-C interface bug -
         # more details can be found in MPI_Testany in mpi_request_wrappers.cpp
         print("  int *local_index = index;");
+      print("  debug_msg(\"" + fnc + "\");")
       print("  *ierr = " + fnc + "(" + cargs + ");")
       if "int* index" in fargs:
         if not (fnc in ['MPI_Waitany', 'MPI_Testany']):
@@ -208,6 +213,20 @@ def emit_mpi_init_thread():
   print("  *ierr = MPI_Init_thread(&argc, &argv, *required, provided);")
   print("  return *ierr;")
   print("}")
+# FIXME: in fortran MPI_TAG_UB is the value in c minus 1
+def emit_mpi_comm_get_attr():
+  print("EXTERNC int mpi_comm_get_attr_ (MPI_Comm* comm,  int* comm_keyval,  void* attribute_val,  int* flag, int *ierr) {")
+  print("  debug_msg(\"MPI_Comm_get_attr\");")
+  print("  *ierr = MPI_Comm_get_attr(*comm, (*comm_keyval)-1, attribute_val, flag);")
+  print("  return *ierr;")
+  print("}")
+
+
+print("#ifdef DEBUG")
+print("#define debug_msg(args) std::cerr << args << std::endl; ::fflush(stderr);")
+print("#else")
+print("#define debug_msg(args)")
+print("#endif")
 
 for decl in declarations:
   # check for header file and inline comments
@@ -237,3 +256,4 @@ for decl in declarations:
   print("")  # emit a newline
 emit_mpi_init()
 emit_mpi_init_thread()
+emit_mpi_comm_get_attr()
