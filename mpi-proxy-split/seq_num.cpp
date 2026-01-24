@@ -50,11 +50,9 @@ void seq_num_reset() {
 
 void print_seq_nums() {
   unsigned int comm_id;
-  unsigned long seq, target;
   for (comm_seq_pair_t pair : seq_num) {
     comm_id = pair.first;
-    seq = pair.second;
-    printf("%d, %u, %lu\n", g_world_rank, comm_id, seq);
+    printf("Rank %d, comm_id %u, target %lu > sec_num %lu\n", g_world_rank, comm_id, target[comm_id], seq_num[comm_id]);
   }
   fflush(stdout);
 }
@@ -179,6 +177,16 @@ void commit_finish(MPI_Comm comm) {
 }
 
 void
+clean_seq_num(const char *db)
+{
+  for (comm_seq_pair_t pair : seq_num) {
+    dmtcp::string comm_id_str(jalib::XToString(pair.first));
+    unsigned int seq = pair.second;
+    JASSERT(dmtcp::kvdb::set64(db, comm_id_str, 0) == KVDBResponse::SUCCESS);
+  }
+}
+
+void
 upload_seq_num(const char *db)
 {
   for (comm_seq_pair_t pair : seq_num) {
@@ -211,6 +219,9 @@ share_seq_nums(int attemptId)
   snprintf(db, 63, "/plugin/MANA/comm-seq-max-%06d", attemptId);
   snprintf(barrier, 63, "MANA-SHARE-SEQ-NUM-%06d", attemptId);
 
+  // First clean to not get the same seq_nums as other
+  // executions when not reseting mana_coordinator
+  clean_seq_num(db);
   upload_seq_num(db);
   dmtcp_global_barrier(barrier);
   download_targets(db);
@@ -225,27 +236,36 @@ try_drain_mpi_collective(int attemptId)
 
   for (int i = 0; i < MAX_DRAIN_ROUNDS; i++) {
     char key[64] = { 0 };
-    char barrier_id[64] = { 0 };
+    char barrier_id_clear[64] = { 0 };
+    char barrier_id_set[64] = { 0 };
     char cs_id[64] = { 0 };
     char converge_id[64] = { 0 };
 
     snprintf(cs_id, 63, "/plugin/MANA/CRITICAL-SECTION-%06d", attemptId);
     snprintf(converge_id, 63, "/plugin/MANA/CONVERGE-%06d", attemptId);
-    snprintf(barrier_id, 63, "MANA-PRESUSPEND-%06d-%06d", attemptId, round_num);
+    snprintf(barrier_id_clear, 63, "MANA-PRESUSPEND-CLEAR-%06d-%06d", attemptId, round_num);
+    snprintf(barrier_id_set, 63, "MANA-PRESUSPEND-SET-%06d-%06d", attemptId, round_num);
     snprintf(key, 63, "round-%06d", round_num);
 
+    if (g_world_rank == 0) {
+      JASSERT(dmtcp::kvdb::set64(converge_id, key, 0) == KVDBResponse::SUCCESS);
+    }
+
+    dmtcp_global_barrier(barrier_id_clear);
+    // We ensure that all are not IN_CS and has check_seq_nums set to 1
+    int seq_nums = check_seq_nums();
+    if (current_phase == IN_CS) {
+      seq_nums = 0;
+    }
     JASSERT(dmtcp::kvdb::request64(KVDBRequest::INCRBY, converge_id, key,
-                                   check_seq_nums()) == KVDBResponse::SUCCESS);
-    JASSERT(dmtcp::kvdb::request64(KVDBRequest::OR, cs_id, key,
-                                   current_phase == IN_CS) == KVDBResponse::SUCCESS);
+                                   seq_nums) == KVDBResponse::SUCCESS);
 
-    dmtcp_global_barrier(barrier_id);
-
+    dmtcp_global_barrier(barrier_id_set);
+    
     JASSERT(dmtcp::kvdb::get64(converge_id, key, &num_converged) ==
             KVDBResponse::SUCCESS);
-    JASSERT(dmtcp::kvdb::get64(cs_id, key, &in_cs) == KVDBResponse::SUCCESS);
 
-    if (in_cs == 0 && num_converged == g_world_size) {
+    if (num_converged == g_world_size) {
       return true;
     }
 
