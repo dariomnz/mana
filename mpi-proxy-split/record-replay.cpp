@@ -44,6 +44,7 @@ static int restoreTypeFree(MpiRecord& rec);
 static int restoreTypeCreateStruct(MpiRecord& rec);
 static int restoreTypeDup(MpiRecord& rec);
 static int restoreTypeCreateResized(MpiRecord& rec);
+static int restoreTypeCreateSubarray(MpiRecord& rec);
 
 static int restoreCartCreate(MpiRecord& rec);
 static int restoreCartMap(MpiRecord& rec);
@@ -113,6 +114,10 @@ int dmtcp_mpi::restoreTypes(MpiRecord &rec) {
     case GENERATE_ENUM(Type_create_resized):
       JTRACE("restoreTypeCreateResized");
       rc = restoreTypeCreateResized(rec);
+      break;
+    case GENERATE_ENUM(Type_create_subarray):
+      JTRACE("restoreTypeCreateSubarray");
+      rc = restoreTypeCreateSubarray(rec);
       break;
     default:
       JWARNING(false)(rec.getType()).Text("Unknown call");
@@ -300,13 +305,36 @@ restoreTypeFree(MpiRecord& rec)
 }
 
 static int
+restoreTypeCreateSubarray(MpiRecord& rec)
+{
+  int retval;
+  int ndims = rec.args(0);
+  int *sizes = rec.args(1);
+  int *subsizes = rec.args(2);
+  int *starts = rec.args(3);
+  int order = rec.args(4);
+  MPI_Datatype oldtype = (MPI_Datatype)(int)rec.args(5);
+  MPI_Datatype newtype = MPI_DATATYPE_NULL;
+  retval = FNC_CALL(Type_create_subarray, rec)(ndims, sizes, subsizes,
+                                               starts, order, oldtype,
+                                               &newtype);
+  JWARNING(retval == MPI_SUCCESS)(oldtype)
+          .Text("Could not restore MPI subarray datatype");
+  if (retval == MPI_SUCCESS) {
+    MPI_Datatype virtType = (MPI_Datatype)(int)rec.args(6);
+    update_virt_id((mana_mpi_handle){.datatype = virtType}, (mana_mpi_handle){.datatype = newtype});
+  }
+  return retval;
+}
+
+static int
 restoreTypeCreateStruct(MpiRecord& rec)
 {
   int retval;
   int count = rec.args(0);
   int *blocklengths = rec.args(1);
   MPI_Aint *displs = rec.args(2);
-  MPI_Datatype *types = (MPI_Datatype*)(intptr_t)rec.args(3);
+  MPI_Datatype *types = (MPI_Datatype*)rec.args(3);
   MPI_Datatype newtype = MPI_DATATYPE_NULL;
   retval = FNC_CALL(Type_create_struct, rec)(count, blocklengths,
                                        displs, types, &newtype);

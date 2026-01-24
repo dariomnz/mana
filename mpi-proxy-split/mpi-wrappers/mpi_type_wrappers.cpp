@@ -163,6 +163,32 @@ int PMPI_Type_create_struct(int count, const int *array_of_blocklengths,
   return retval;
 }
 
+#pragma weak MPI_Type_create_subarray = PMPI_Type_create_subarray
+int PMPI_Type_create_subarray(int ndims, const int array_of_sizes[],
+                             const int array_of_subsizes[],
+                             const int array_of_starts[], int order,
+                             MPI_Datatype oldtype, MPI_Datatype *newtype)
+{
+  int retval;
+  DMTCP_PLUGIN_DISABLE_CKPT();
+  MPI_Datatype real_datatype = get_real_id((mana_mpi_handle){.datatype = oldtype}).datatype;
+  JUMP_TO_LOWER_HALF(lh_info->fsaddr);
+  retval = NEXT_FUNC(Type_create_subarray)(ndims, array_of_sizes,
+                                           array_of_subsizes,
+                                           array_of_starts, order,
+                                           real_datatype, newtype);
+  RETURN_TO_UPPER_HALF();
+  if (retval == MPI_SUCCESS && MPI_LOGGING()) {
+    *newtype = new_virt_datatype(*newtype);
+    FncArg sz = CREATE_LOG_BUF(array_of_sizes, ndims * sizeof(int));
+    FncArg ssz = CREATE_LOG_BUF(array_of_subsizes, ndims * sizeof(int));
+    FncArg st = CREATE_LOG_BUF(array_of_starts, ndims * sizeof(int));
+    LOG_CALL(restoreTypes, Type_create_subarray, ndims, sz, ssz, st, order, oldtype, *newtype);
+  }
+  DMTCP_PLUGIN_ENABLE_CKPT();
+  return retval;
+}
+
 // Perlmutter cray_mpich both implement MPI 3.1. However, they use different
 // APIs. We use MPICH_NUMVERSION (3.4a2) to differentiate the cray-mpich on Cori
 // and Perlmuttter. This ad-hoc workaround should be removed once the cray-mpich
